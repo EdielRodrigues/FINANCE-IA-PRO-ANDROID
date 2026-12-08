@@ -33,12 +33,42 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Restaurar assinatura original
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FINANCE_KEYSTORE_BASE64 }}
+          FINANCE_STORE_PASSWORD: ${{ secrets.FINANCE_STORE_PASSWORD }}
+          FINANCE_KEY_ALIAS: ${{ secrets.FINANCE_KEY_ALIAS }}
+          FINANCE_KEY_PASSWORD: ${{ secrets.FINANCE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for var in KEYSTORE_BASE64 FINANCE_STORE_PASSWORD FINANCE_KEY_ALIAS FINANCE_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then echo "Secret ausente: $var"; exit 1; fi
+          done
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/finance.keystore"
+          echo "FINANCE_KEYSTORE_PATH=$RUNNER_TEMP/finance.keystore" >> "$GITHUB_ENV"
+
       - name: Compilar APK
-        run: gradle assembleDebug --stacktrace --no-daemon
+        env:
+          FINANCE_STORE_PASSWORD: ${{ secrets.FINANCE_STORE_PASSWORD }}
+          FINANCE_KEY_ALIAS: ${{ secrets.FINANCE_KEY_ALIAS }}
+          FINANCE_KEY_PASSWORD: ${{ secrets.FINANCE_KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace --no-daemon
+
+      - name: Verificar assinatura do APK
+        run: |
+          set -euo pipefail
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          apk=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          "$signer" verify --print-certs "$apk"
+
+      - name: Limpar chave temporária
+        if: always()
+        run: rm -f "$RUNNER_TEMP/finance.keystore"
 
       - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
           name: Finance-IA-Pro-Android-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
