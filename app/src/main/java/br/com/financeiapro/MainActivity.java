@@ -74,6 +74,7 @@ public class MainActivity extends Activity {
   CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(web,true);
   web.addJavascriptInterface(new Object(){
    @JavascriptInterface public void saveReport(String base64, String filename, String mime){
+    runOnUiThread(()->{
     if(web==null || web.getUrl()==null || !web.getUrl().startsWith(HOME))return;
     if(!("application/pdf".equals(mime)||"text/csv".equals(mime)))return;
     if(base64==null || base64.length()>26000000)return;
@@ -86,7 +87,10 @@ public class MainActivity extends Activity {
      final String fileName=clean;
      runOnUiThread(()->saveNativeFile(bytes,fileName,mime));
     }catch(Exception e){runOnUiThread(()->Toast.makeText(MainActivity.this,"Não foi possível processar o arquivo",Toast.LENGTH_LONG).show());}
+    });
    }
+   @JavascriptInterface public void shareReceipt(String base64,String filename){receiptAction(base64,filename,true);}
+   @JavascriptInterface public void saveReceipt(String base64,String filename){receiptAction(base64,filename,false);}
   },"FinanceAndroid");
   web.setDownloadListener((url,userAgent,contentDisposition,mimetype,contentLength)->{
    if(url==null || !url.startsWith("https://"))return;
@@ -130,6 +134,43 @@ public class MainActivity extends Activity {
    }
   });
   if(state!=null)web.restoreState(state);else web.loadUrl(HOME);
+ }
+ private byte[] pendingReceipt;
+ private void receiptAction(String encoded,String filename,boolean share){
+  runOnUiThread(()->{
+   if(web==null || web.getUrl()==null || !web.getUrl().startsWith(HOME))return;
+   try{
+    if(encoded==null || encoded.length()>26000000)throw new Exception("Arquivo inválido");
+    byte[] bytes=Base64.decode(encoded,Base64.DEFAULT);
+    if(bytes.length<5 || bytes.length>19000000 || !new String(bytes,0,5,java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF-"))throw new Exception("PDF inválido");
+    String name=(filename==null?"recibo.pdf":filename).replaceAll("[^a-zA-Z0-9._-]","_");
+    if(!name.endsWith(".pdf"))name+=".pdf";
+    if(share){
+     File dir=new File(getCacheDir(),"receipts");if(!dir.exists()&&!dir.mkdirs())throw new Exception("Cache indisponível");
+     File file=File.createTempFile("recibo-",".pdf",dir);
+     try(FileOutputStream stream=new FileOutputStream(file)){stream.write(bytes);}
+     Uri uri=Uri.parse("content://"+getPackageName()+".receipts/"+file.getName());
+     Intent intent=new Intent(Intent.ACTION_SEND);intent.setType("application/pdf");intent.putExtra(Intent.EXTRA_STREAM,uri);
+     intent.setClipData(android.content.ClipData.newRawUri("Recibo",uri));intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+     startActivity(Intent.createChooser(intent,"Compartilhar recibo"));
+    }else{
+     if(pendingReceipt!=null)throw new Exception("Já existe um salvamento em andamento");
+     pendingReceipt=bytes;
+     Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("application/pdf");intent.putExtra(Intent.EXTRA_TITLE,name);
+     try{startActivityForResult(intent,43);}catch(Exception ex){pendingReceipt=null;throw ex;}
+    }
+   }catch(Exception ex){Toast.makeText(this,"Falha no recibo: "+ex.getMessage(),Toast.LENGTH_LONG).show();}
+  });
+ }
+ public static class ReceiptProvider extends android.content.ContentProvider {
+  @Override public boolean onCreate(){return true;}
+  private File file(Uri uri){String name=uri.getLastPathSegment();if(name==null||!name.matches("recibo-[a-zA-Z0-9_-]+\\.pdf"))throw new IllegalArgumentException("Arquivo inválido");return new File(new File(getContext().getCacheDir(),"receipts"),name);}
+  @Override public String getType(Uri uri){return "application/pdf";}
+  @Override public android.os.ParcelFileDescriptor openFile(Uri uri,String mode)throws java.io.FileNotFoundException{if(!"r".equals(mode))throw new SecurityException();return android.os.ParcelFileDescriptor.open(file(uri),android.os.ParcelFileDescriptor.MODE_READ_ONLY);}
+  @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String sort){File f=file(uri);String[] cols=projection==null?new String[]{"_display_name","_size"}:projection;android.database.MatrixCursor c=new android.database.MatrixCursor(cols);Object[] row=new Object[cols.length];for(int i=0;i<cols.length;i++){if("_display_name".equals(cols[i]))row[i]="recibo.pdf";else if("_size".equals(cols[i]))row[i]=f.length();}c.addRow(row);return c;}
+  @Override public Uri insert(Uri uri,ContentValues values){throw new UnsupportedOperationException();}
+  @Override public int update(Uri uri,ContentValues values,String selection,String[] args){throw new UnsupportedOperationException();}
+  @Override public int delete(Uri uri,String selection,String[] args){throw new UnsupportedOperationException();}
  }
  private void installReportDownloadHook(){
   // Intercepta somente links blob PDF/CSV gerados pelo proprio site.
@@ -180,7 +221,7 @@ public class MainActivity extends Activity {
    }
   }catch(Exception ex){Toast.makeText(this,"Não foi possível salvar: "+ex.getMessage(),Toast.LENGTH_LONG).show();}
  }
- @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==PICK_FILE&&fileCallback!=null){fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));fileCallback=null;}}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==43){byte[] bytes=pendingReceipt;pendingReceipt=null;if(result==RESULT_OK&&data!=null&&data.getData()!=null&&bytes!=null){try(OutputStream stream=getContentResolver().openOutputStream(data.getData())){if(stream==null)throw new Exception("Arquivo indisponível");stream.write(bytes);Toast.makeText(this,"Recibo salvo em PDF",Toast.LENGTH_SHORT).show();}catch(Exception ex){Toast.makeText(this,"Falha ao salvar recibo",Toast.LENGTH_LONG).show();}}return;}if(request==PICK_FILE&&fileCallback!=null){fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));fileCallback=null;}}
  @Override protected void onSaveInstanceState(Bundle state){web.saveState(state);super.onSaveInstanceState(state);}
  @Override public void onBackPressed(){
   // Primeiro fecha qualquer janela interna usando o controle do próprio site.
