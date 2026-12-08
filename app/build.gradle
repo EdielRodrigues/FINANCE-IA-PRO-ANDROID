@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
  namespace 'br.com.financeiapro'
  compileSdk 35
- defaultConfig { applicationId 'br.com.financeiapro'; minSdk 24; targetSdk 35; versionCode 1044; versionName '10.4.4' }
+ defaultConfig { applicationId 'br.com.financeiapro'; minSdk 24; targetSdk 35; versionCode 1045; versionName '10.4.5' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  signingConfigs {
   release {
